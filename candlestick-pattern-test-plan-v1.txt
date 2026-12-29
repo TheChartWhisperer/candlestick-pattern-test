@@ -1,0 +1,41 @@
+# Test plan, written 26 Dec 2026 BEFORE any result was looked at
+
+Question: do the 69 candlestick patterns on chartwhisperer.ca/candlestick-patterns say anything about the next few days that an ordinary day doesn't?
+
+DATA. "Huge Stock Market Dataset" (Boris Marjanovic, Kaggle, CC0): daily open, high, low, close, volume for US-listed stocks to 10 Nov 2017, adjusted for splits and dividends. Stocks folder only, no ETFs. Tickers with a dash or underscore (preferred shares, warrants, units) dropped.
+A stock-day counts when: 60 earlier bars exist, the median of price x volume over the 60 days before is at least $1 million, volume traded on it, and there is no break over 10 calendar days inside the window used.
+Second market: Bitcoin on Bitstamp, 1-minute bars rolled to daily and 4-hour (Zielak, Kaggle, CC BY-SA 4.0), 2012 on.
+
+PATTERNS. Coded from the definitions on the page. Each detector must find the drawing of its own pattern on the page. A pattern drawn after a fall needs a fall: the close before its first candle is under its 10-day average and under the close 5 days earlier. A rise is the mirror. Doji = body at most 5% of the range. Long body = at least the average body of the 14 bars before the pattern, and over half its own range. "Same price" = within 5% of the average range of those 14 bars.
+
+OUTCOME. Buy (or sell short) at the next day's open. Look at the close of the 5th trading day (main test), also the 1st and the 10th. A hit is a move the way the textbook says. A tie is half a hit.
+
+ORDINARY DAY. For each pattern day, the average of all counting stocks on the SAME DATE that had come through the SAME kind of move (fall, rise, neither) before a stretch of the same number of candles. At least 20 stocks in the group or the day is dropped. This takes out the market's drift, crash days, and the bounce any stock tends to get after a fall.
+
+SCORING. Edge = hit rate minus the ordinary day's hit rate, and the same for average return (each return capped at +/-50%). Errors grouped by calendar month. All directional patterns with 300 or more cases are corrected together for multiple testing (Holm, 5%).
+- BETTER: corrected p under .05 on the hit rate, right direction, and positive in both halves of the history.
+- WORSE: corrected p under .05 on the hit rate in the wrong direction, and negative in both halves.
+- NO DIFFERENT: everything else.   TOO RARE: under 300 cases.
+Undecided patterns (doji and the like) are tested on size of the 5-day move, not direction.
+Cost used for "would it pay": 0.10% for the round trip.
+
+FOUR SIDE QUESTIONS
+1. Name or sum? Roll each pattern into one candle. Compare it with every other stretch of the same length whose rolled-up candle looks the same (same trend before, same place of close in five bins, same size in five bins, same net move in five bins). Is anything left for the name?
+2. Does the third the close lands in say anything by itself?
+3. Wait for the next candle: only cases where the next candle closes beyond the pattern's high (low for bearish), against ordinary days with the same kind of close.
+4. Volume: last candle on 1.5x or more the volume of the one before, against 0.75x or less.
+
+Whatever comes out is published, including anything against how Charles teaches it.
+
+## Added 26 Dec 2026 after the first run, before opening the new data
+Second, unseen run: "S&P 500 Stocks: 25 Years of Data (Updated Daily)" (darkmatternet, Kaggle, CC0). Only pattern days from 13 Nov 2017 on, so no day is shared with the first run. Same detectors, same ordinary day, same scoring, nothing re-tuned. Both runs are reported whatever happens.
+Cleaning rule for the second file, set before scoring: a one-day jump in close of more than 1.9x or less than 0.55x is treated as an unadjusted split and breaks the window. Duplicate dates are dropped.
+
+## Added 26 Dec 2026, after both runs had been seen
+The average 5-day return against the ordinary day, already in the results, was put through the same Holm correction (5%, two-sided, errors grouped by calendar month). None of the 57 patterns in the first run or the 41 in the second beat an ordinary day. The closest was the hanging man in the first run (+0.049%, corrected p 0.053), which gave +0.003% in the second. No trading costs were taken off. The four new columns are at the end of the results file.
+
+## Notes added 26 Dec 2026, after readers' questions. No number changed.
+COSTS. Every average return in the results file is gross. The 0.10% round trip in the plan was a benchmark for any pattern that passed. None did, so it was never applied to a reported number.
+CAP. Each 5-day return, for pattern days and ordinary days alike, is limited to between -50% and +50% before averaging. The hit rates don't use the cap.
+ORDINARY DAY. Same date and same trend state (fall, rise, neither), no more than that. It is not matched on the size of the earlier move, volatility, sector or any other trait of the stock. The group includes the pattern stock itself, which pulls any gap very slightly toward zero.
+WORSE. "Worse" means the textbook direction did worse than the ordinary day after correction, in both halves of the history. It is not a tested short signal.
