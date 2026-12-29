@@ -1,0 +1,614 @@
+THE CODE BEHIND https://chartwhisperer.ca/candlestick-pattern-success-rate
+Charles Vincent, The Chart Whisperer. CC BY 4.0. Python 3.10, numpy 2.2.6, pandas 2.3.3, TA-Lib 0.8.4 (only part 9 needs TA-Lib).
+Updated 27 Dec 2026: added parts 1, 3 and 5, the Bitcoin file and these steps, and moved one block that sat under Bitcoin to the end of the scoring part, where it belongs. No rule or result changed.
+
+1. GET THE PRICE FILES. Make an empty folder with a folder called data inside it. Save these three downloads in data under these names.
+   stocks.zip   https://www.kaggle.com/datasets/borismarjanovic/price-volume-data-for-all-us-stocks-etfs (version 3, CC0)
+   sp.zip       https://www.kaggle.com/datasets/darkmatternet/s-and-p-500-stocks-25-years-of-data-updated-daily (version 270, CC0)
+   btc.zip      https://www.kaggle.com/datasets/mczielinski/bitcoin-historical-data (version 821, CC BY-SA 4.0)
+   The last two change every day. These are the versions the page used, and a newer one will move the numbers a little.
+
+2. SPLIT THIS FILE. Each part below is one file. Save this page in the same folder as code.txt and run this there:
+   python3 -c "import re; p=re.split(r'\n#{90}\n# \d+\. .*?\((\w+\.py)\)\n#{90}\n', open('code.txt',encoding='utf-8').read()); [open(p[i],'w',encoding='utf-8').write(p[i+1]) for i in range(1,len(p),2)]"
+
+3. RUN IT, in this order (Mac or Linux). It takes a few minutes and needs about 4 GB of free memory and 3 GB of disk.
+   python3 valid.py                                              every rule finds its own drawing
+   mkdir out; for i in 0 1 2 3 4 5 6 7; do python3 run.py $i 8; done     first test, in eight pieces
+   python3 merge.py; python3 ana.py; python3 side.py             joins them, then the first test's results
+   python3 run2.py                                               second test's stocks, saved in out2
+   mkdir second; mv out2 second/out; cp *.py second; cd second; python3 ana.py; python3 side.py; cd ..     second test's results
+   python3 tal.py; python3 recount.py; python3 btc.py            the outside check, the second count and Bitcoin
+
+
+##########################################################################################
+# 1. The 69 patterns: names, directions and drawn candles (gen_candle_patterns.py)
+##########################################################################################
+"""The 69 patterns as they're drawn on chartwhisperer.ca/candlestick-patterns: name, the move before it, the candles
+(open, high, low, close) and what the book says. Copied from the site's own drawing file. The part that paints the pictures is left out."""
+P, ORDER = {}, []
+FALL = [(88, 90, 78, 80), (80, 84, 79, 83), (83, 84, 69, 71), (71, 73, 58, 59)]          # lead-ins, open high low close, ending at 59
+mir = lambda B: [(100 - o, 100 - l, 100 - h, 100 - c) for o, h, l, c in B]
+RISE = mir(FALL)                                                                         # ends at 41
+class C:
+    def __init__(s, key, fam, title, sub, lead, bars, tag, two):
+        s.key, s.fam, s.title, s.sub, s.lead, s.bars, s.tag, s.two = key, fam, title, sub, lead, bars, tag, two; P[key] = s; ORDER.append(key)
+BU, BE, UN = "THE BOOK SAYS: BULLISH", "THE BOOK SAYS: BEARISH", "THE BOOK SAYS: UNDECIDED"
+SHR = lambda B, n: B[-n:]
+# ── one candle. Each opens where the last one closed
+C("doji", "one", "DOJI", "opened and closed at the same price", RISE, [(41, 49, 33, 41)], UN, ("both sides pushed", "and neither got anywhere"))
+C("long-doji", "one", "LONG-LEGGED DOJI", "a doji with long wicks both ways", RISE, [(41, 60, 23, 41.4)], UN, ("a big fight,", "and nobody won it"))
+C("dragonfly", "one", "DRAGONFLY DOJI", "fell all the way down and came all the way back", FALL, [(59, 59.8, 37, 59)], BU, ("sellers pushed,", "buyers took it all back"))
+C("gravestone", "one", "GRAVESTONE DOJI", "went all the way up and came all the way back", RISE, [(41, 63, 40.2, 41)], BE, ("buyers pushed,", "sellers took it all back"))
+C("spinning", "one", "SPINNING TOP", "a small body with longer wicks on both sides", RISE, [(41, 51, 34, 44.5)], UN, ("a quiet draw,", "usually only a rest"))
+C("hammer", "one", "HAMMER", "after a fall · a small body on top of a long lower wick", FALL, [(59, 64, 39, 63.2)], BU, ("sellers pushed it down", "and couldn't keep it there"))
+C("hanging", "one", "HANGING MAN", "the same candle as a hammer, but after a rise", RISE, [(41, 46, 21, 45.2)], BE, ("a good close, but sellers", "showed up for the first time"))
+C("inv-hammer", "one", "INVERTED HAMMER", "after a fall · a small body under a long upper wick", FALL, [(59, 83, 58.2, 63.2)], BU, ("buyers tried and lost it", "ask what it's sitting on"))
+C("shooting", "one", "SHOOTING STAR", "the same candle, but after a rise", RISE, [(41, 60, 35.5, 36.6)], BE, ("buyers pushed it up", "and couldn't keep it there"))
+C("maru-up", "one", "BULLISH MARUBOZU", "all body and no wicks · buyers from start to finish", FALL[2:] and [(66, 68, 60, 61), (61, 65, 59, 64), (64, 65, 56, 57), (57, 59, 52, 53)], [(53, 77, 53, 77)], BU, ("nobody pushed back", "at any point"))
+C("maru-dn", "one", "BEARISH MARUBOZU", "all body and no wicks · sellers from start to finish", mir([(66, 68, 60, 61), (61, 65, 59, 64), (64, 65, 56, 57), (57, 59, 52, 53)]), [(47, 47, 23, 23)], BE, ("nobody pushed back", "at any point"))
+C("belt-up", "one", "BULLISH BELT HOLD", "opens on its low after a fall, then climbs the whole way", FALL, [(59, 79, 59, 76.5)], BU, ("no push down at all,", "from the first minute"))
+C("belt-dn", "one", "BEARISH BELT HOLD", "opens on its high after a rise, then falls the whole way", RISE, mir([(59, 79, 59, 76.5)]), BE, ("no push up at all,", "from the first minute"))
+C("high-wave", "one", "HIGH WAVE CANDLE", "a small body with very long wicks both ways", RISE, [(41, 64, 22, 45)], UN, ("a wild ride that ended", "about where it started"))
+# ── two candles, drawn to the textbook, small gaps included
+b = [(59, 60, 49, 50), (48.6, 66, 47.5, 65)]
+C("engulf-up", "two", "BULLISH ENGULFING", "an up body that swallows the whole down body before it", FALL, b, BU, ("it took back everything", "and then some"))
+C("engulf-dn", "two", "BEARISH ENGULFING", "a down body that swallows the whole up body before it", RISE, mir(b), BE, ("it took back everything", "and then some"))
+b = [(59, 60, 42.5, 44), (41, 55, 39.5, 54)]
+C("piercing", "two", "PIERCING LINE", "opens lower, closes past the middle of the last body", FALL, b, BU, ("more than half came back,", "but not all of it"))
+C("dark-cloud", "two", "DARK CLOUD COVER", "opens higher, closes past the middle of the last body", RISE, mir(b), BE, ("more than half came back,", "but not all of it"))
+b = [(59, 60.5, 36, 38), (43, 49.5, 41.5, 48)]
+C("harami-up", "two", "BULLISH HARAMI", "a small up body inside the big down body before it", FALL, b, BU, ("the fall has paused", "nothing has turned yet"))
+C("harami-dn", "two", "BEARISH HARAMI", "a small down body inside the big up body before it", RISE, mir(b), BE, ("the rise has paused", "nothing has turned yet"))
+b = [(59, 60, 40, 47), (47, 59, 40, 57.5)]
+C("tweezer-bot", "two", "TWEEZER BOTTOM", "two lows at the same price", FALL, b, BU, ("the same low held twice,", "one after the other"))
+C("tweezer-top", "two", "TWEEZER TOP", "two highs at the same price", RISE, mir(b), BE, ("the same high held twice,", "one after the other"))
+C("inside", "two", "INSIDE BAR", "the whole candle fits inside the one before it", RISE, [(41, 62, 39, 59), (57, 58.5, 49, 51)], UN, ("price is waiting", "watch which side breaks"))
+b = [(59, 60.5, 36, 38), (46, 53, 40, 46.3)]
+C("cross-up", "two", "BULLISH HARAMI CROSS", "a doji inside the big down body before it", FALL, b, BU, ("the fall stopped dead", "nothing has turned yet"))
+C("cross-dn", "two", "BEARISH HARAMI CROSS", "a doji inside the big up body before it", RISE, mir(b), BE, ("the rise stopped dead", "nothing has turned yet"))
+b = [(59, 59.5, 45.5, 46), (62, 77, 61.5, 76.5)]
+C("kick-up", "two", "BULLISH KICKER", "a down candle, then a gap over all of it", FALL, b, BU, ("the last candle's sellers", "are all trapped at once"))
+C("kick-dn", "two", "BEARISH KICKER", "an up candle, then a gap under all of it", RISE, mir(b), BE, ("the last candle's buyers", "are all trapped at once"))
+b = [(59, 60, 46.5, 48), (36, 49, 35, 48)]
+C("counter-up", "two", "BULLISH COUNTERATTACK", "opens far lower, closes back at the same price", FALL, b, BU, ("the drop came back,", "but only to where it was"))
+C("counter-dn", "two", "BEARISH COUNTERATTACK", "opens far higher, closes back at the same price", RISE, mir(b), BE, ("the jump came back,", "but only to where it was"))
+b = [(59, 60, 43, 45), (52, 53.5, 42.5, 45)]
+C("match-low", "two", "MATCHING LOW", "two down candles that close at the same price", FALL, b, BU, ("same floor twice,", "and still no buyers in sight"))
+C("match-high", "two", "MATCHING HIGH", "two up candles that close at the same price", RISE, mir(b), BE, ("same ceiling twice,", "and still no sellers in sight"))
+b = [(59, 60.5, 36, 38), (50, 51.5, 41.5, 43)]
+C("pigeon", "two", "HOMING PIGEON", "a small down body inside the big down body before it", FALL, b, BU, ("still falling, just less", "nothing has turned yet"))
+C("hawk", "two", "DESCENDING HAWK", "a small up body inside the big up body before it", RISE, mir(b), BE, ("still rising, just less", "nothing has turned yet"))
+b0 = (59, 60, 42, 44)
+C("on-neck", "two", "ON NECK", "the bounce only gets back to the last low", FALL, [b0, (36, 42.6, 35, 42)], BE, ("buyers couldn't even get", "back into the last body"))
+C("in-neck", "two", "IN NECK", "the bounce only just touches the last body", FALL, [b0, (36, 45.8, 35, 45)], BE, ("buyers got a toe in,", "and that was it"))
+C("thrusting", "two", "THRUSTING LINE", "the bounce stops short of the middle", FALL, [b0, (37, 50.2, 36, 49.5)], BE, ("close to a piercing line,", "but less than half came back"))
+b = [(41, 42.5, 29.5, 31), (41, 56, 40.5, 55)]
+C("sep-up", "two", "BULLISH SEPARATING LINES", "in a rise · a dip, then a new open right where it began", RISE, b, BU, ("the dip never happened,", "as far as buyers care"))
+C("sep-dn", "two", "BEARISH SEPARATING LINES", "in a fall · a bounce, then a new open right where it began", FALL, mir(b), BE, ("the bounce never happened,", "as far as sellers care"))
+# ── three or more
+b = [(59, 60, 43.5, 45), (42.5, 44, 38, 41), (46, 58.5, 45, 57)]
+C("morning", "three", "MORNING STAR", "a big fall, a small pause, a big rise", FALL, b, BU, ("the fall is all taken back,", "or close to it"))
+C("evening", "three", "EVENING STAR", "a big rise, a small pause, a big fall", RISE, mir(b), BE, ("the rise is all given back,", "or close to it"))
+b = [(59, 60, 43.5, 45), (42, 47, 36, 42), (46, 58.5, 45, 57)]
+C("morning-doji", "three", "MORNING DOJI STAR", "a morning star with a doji in the middle", FALL, b, BU, ("the pause was a dead heat", "before buyers took over"))
+C("evening-doji", "three", "EVENING DOJI STAR", "an evening star with a doji in the middle", RISE, mir(b), BE, ("the pause was a dead heat", "before sellers took over"))
+b = [(37, 46, 36, 45), (42, 54.5, 41, 53.5), (50, 63, 49, 62)]
+C("soldiers", "three", "THREE WHITE SOLDIERS", "three strong closes up, one after the other", [(66, 68, 56, 58), (58, 61, 56.5, 60), (60, 61, 45, 47), (47, 48, 35, 37)], b, BU, ("one long push up,", "with no real answer"))
+C("crows", "three", "THREE BLACK CROWS", "three strong closes down, one after the other", mir([(66, 68, 56, 58), (58, 61, 56.5, 60), (60, 61, 45, 47), (47, 48, 35, 37)]), mir(b), BE, ("one long push down,", "with no real answer"))
+b = [(59, 60.5, 39, 41), (45, 51, 43.5, 50), (50, 66, 49, 64.5)]
+C("inside-up", "three", "THREE INSIDE UP", "a bullish harami, then a close above it", FALL, b, BU, ("the pause broke upwards", "this is the proof"))
+C("inside-dn", "three", "THREE INSIDE DOWN", "a bearish harami, then a close below it", RISE, mir(b), BE, ("the pause broke downwards", "this is the proof"))
+b = [(59, 60, 51, 52), (50.5, 63, 49.5, 62), (62, 72, 61, 71)]
+C("outside-up", "three", "THREE OUTSIDE UP", "a bullish engulfing, then a higher close", FALL, b, BU, ("it took it all back", "and kept going"))
+C("outside-dn", "three", "THREE OUTSIDE DOWN", "a bearish engulfing, then a lower close", RISE, mir(b), BE, ("it took it all back", "and kept going"))
+b = [(41, 62.5, 40, 61), (60, 61, 54.5, 55.5), (56, 57, 50.5, 51.5), (52, 53, 46, 47), (48, 71, 47.5, 70)]
+C("rise-3", "three", "RISING THREE METHODS", "a big rise, three small rests inside it, another rise", RISE, b, BU, ("three candles couldn't undo", "what the first one did"))
+C("fall-3", "three", "FALLING THREE METHODS", "a big fall, three small rests inside it, another fall", FALL, mir(b), BE, ("three candles couldn't undo", "what the first one did"))
+b = [(59, 60, 46.5, 48), (39, 42.5, 35.5, 39.2), (47, 61, 46, 60)]
+C("baby-up", "three", "BULLISH ABANDONED BABY", "a doji left alone, with a gap on both sides", FALL, b, BU, ("everyone who sold the low", "is stuck down there"))
+C("baby-dn", "three", "BEARISH ABANDONED BABY", "a doji left alone, with a gap on both sides", RISE, mir(b), BE, ("everyone who bought the high", "is stuck up there"))
+b = [(55, 58, 52, 55.1), (48, 50.5, 45, 48.1), (53, 56, 50, 53.2)]
+C("tri-up", "three", "BULLISH TRI-STAR", "three dojis in a row, the middle one lowest", FALL, b, BU, ("three draws in a row", "nobody has decided anything"))
+C("tri-dn", "three", "BEARISH TRI-STAR", "three dojis in a row, the middle one highest", RISE, mir(b), BE, ("three draws in a row", "nobody has decided anything"))
+b = [(41, 48, 40, 47), (45, 54, 44, 53), (51, 60, 50, 59), (61, 62, 37.5, 39)]
+C("strike-up", "three", "BULLISH THREE LINE STRIKE", "three up candles, then one that takes back all three", RISE, b, BU, ("the book calls it a rest", "add it up and it's a loss"))
+C("strike-dn", "three", "BEARISH THREE LINE STRIKE", "three down candles, then one that takes back all three", FALL, mir(b), BE, ("the book calls it a rest", "add it up and it's a gain"))
+b = [(41, 51, 40, 50), (55, 65, 54, 64), (61, 62, 51.8, 52.5)]
+C("tasuki-up", "three", "UPSIDE TASUKI GAP", "a gap up, then a dip that doesn't close the gap", RISE, b, BU, ("the dip came back", "and the gap held"))
+C("tasuki-dn", "three", "DOWNSIDE TASUKI GAP", "a gap down, then a bounce that doesn't close the gap", FALL, mir(b), BE, ("the bounce came back", "and the gap held"))
+C("sandwich", "three", "STICK SANDWICH", "an up candle between two that close at the same price", FALL, [(59, 60, 43, 45), (48, 62, 47, 61), (63, 64, 43.5, 45)], BU, ("the same close held twice,", "but sellers have the last word"))
+C("two-crows", "three", "UPSIDE GAP TWO CROWS", "a gap up, then two down candles, the second swallows the first", RISE, [(41, 57, 40, 56), (64, 65, 60, 61), (66, 67, 57.5, 58.5)], BE, ("two tries up there,", "and both of them sold"))
+C("advance", "three", "ADVANCE BLOCK", "three closes up, each body smaller, each upper wick longer", RISE, [(41, 53, 40, 52), (49, 60.5, 48, 57), (55, 66.5, 54, 59.5)], BE, ("every push gets less,", "and more of it is sold"))
+C("stalled", "three", "DELIBERATION", "two big closes up, then a tiny one", RISE, [(41, 53, 40, 52), (49, 63, 48, 62), (62, 65, 60.5, 63.5)], BE, ("the rise ran out of steam", "also called a stalled pattern"))
+b = [(59, 60, 46.5, 48), (43, 44, 37.5, 39), (40, 41, 34, 35.5), (36.5, 37.5, 31, 32.5), (33, 47, 32, 46)]
+C("break-up", "three", "BULLISH BREAKAWAY", "a gap down, two more lower, then back into the gap", FALL, b, BU, ("one candle undid three,", "but not the first one"))
+C("break-dn", "three", "BEARISH BREAKAWAY", "a gap up, two more higher, then back into the gap", RISE, mir(b), BE, ("one candle undid three,", "but not the first one"))
+b = [(41, 57, 40, 56), (60, 61, 56.6, 57.5), (58.5, 59.5, 52.5, 54), (55, 56, 49, 50.5), (52, 70, 51, 69)]
+C("mat-up", "three", "BULLISH MAT HOLD", "like rising three, but the rest starts with a gap up", RISE, b, BU, ("the rest gave back little,", "then price kept going"))
+C("mat-dn", "three", "BEARISH MAT HOLD", "like falling three, but the rest starts with a gap down", FALL, mir(b), BE, ("the rest gave back little,", "then price kept going"))
+C("concealing", "three", "CONCEALING BABY SWALLOW", "four down candles, the last one swallows the third whole", [(94, 95, 87, 88), (88, 91, 87, 90), (90, 91, 79, 80), (80, 81, 69, 70)], [(70, 70.2, 58.8, 59), (58, 58.2, 46.8, 47), (44, 51, 38.8, 39), (52, 52.2, 34.8, 35)], BU, ("rare, and it still looks weak", "ask what it's sitting on"))
+C("ladder", "three", "LADDER BOTTOM", "four down, the last with an upper wick, then a gap up", [(94, 95, 87, 88), (88, 91, 87, 90), (90, 91, 81, 82), (82, 83, 73, 74)], [(74, 75, 63, 64), (69, 70, 57, 58), (63, 64, 51, 52), (56, 63, 46, 47), (57, 71, 56, 70)], BU, ("buyers tested first,", "then took over"))
+C("three-river", "three", "UNIQUE THREE RIVER BOTTOM", "a big fall, a long lower wick, then a small up candle under it", FALL, [(59, 60, 43, 44), (54, 55, 32, 46.5), (39, 44.5, 38, 43)], BU, ("rare, and it still looks weak", "ask what it's sitting on"))
+assert len(ORDER) == 69
+
+
+##########################################################################################
+# 2. The pattern rules (det.py)
+##########################################################################################
+import numpy as np
+np.seterr(all="ignore")
+def sh(x,k):
+    r=np.full_like(x,np.nan); 
+    if k==0: return x.copy()
+    r[k:]=x[:-k]; return r
+def rollmean(x,n,minp):
+    c=np.cumsum(np.insert(np.nan_to_num(x),0,0.0)); i=np.arange(len(x)); a=np.maximum(i-n+1,0); m=i-a+1
+    r=(c[i+1]-c[a])/m; r[m<minp]=np.nan; return r
+MIR={"engulf-up":"engulf-dn","piercing":"dark-cloud","harami-up":"harami-dn","tweezer-bot":"tweezer-top","cross-up":"cross-dn","kick-up":"kick-dn","counter-up":"counter-dn","match-low":"match-high","pigeon":"hawk","sep-up":"sep-dn","morning":"evening","morning-doji":"evening-doji","soldiers":"crows","inside-up":"inside-dn","outside-up":"outside-dn","rise-3":"fall-3","baby-up":"baby-dn","tri-up":"tri-dn","strike-up":"strike-dn","tasuki-up":"tasuki-dn","break-up":"break-dn","mat-up":"mat-dn","maru-up":"maru-dn","belt-up":"belt-dn"}
+N={"doji":1,"long-doji":1,"dragonfly":1,"gravestone":1,"spinning":1,"hammer":1,"hanging":1,"inv-hammer":1,"shooting":1,"maru-up":1,"belt-up":1,"high-wave":1,"engulf-up":2,"piercing":2,"harami-up":2,"tweezer-bot":2,"inside":2,"cross-up":2,"kick-up":2,"counter-up":2,"match-low":2,"pigeon":2,"on-neck":2,"in-neck":2,"thrusting":2,"sep-up":2,"morning":3,"morning-doji":3,"soldiers":3,"inside-up":3,"outside-up":3,"rise-3":5,"baby-up":3,"tri-up":3,"strike-up":4,"tasuki-up":3,"sandwich":3,"two-crows":3,"advance":3,"stalled":3,"break-up":5,"mat-up":5,"concealing":4,"ladder":5,"three-river":3}
+for a,b in list(MIR.items()): N[b]=N[a]
+def core(o,h,l,c,fall,rise,minp,mirrored):
+    """bullish-side shapes. fall/rise: dict m -> trend before an m-bar stretch"""
+    body=np.abs(c-o); r=h-l
+    AB={},{} ; ab14=rollmean(body,14,minp); ar14=rollmean(r,14,minp)
+    def B(m,i):  # bar i (0=first) of an m-bar pattern ending now
+        k=m-1-i; O,H,L,C=sh(o,k),sh(h,k),sh(l,k),sh(c,k); return O,H,L,C,np.abs(C-O),H-L
+    class X: pass
+    def bar(m,i):
+        x=X(); x.o,x.h,x.l,x.c,x.b,x.r=B(m,i); x.hi=np.maximum(x.o,x.c); x.lo=np.minimum(x.o,x.c); x.uw=x.h-x.hi; x.lw=x.lo-x.l; x.up=x.c>x.o; x.dn=x.c<x.o; x.mid=(x.o+x.c)/2
+        x.doji=(x.b<=.05*x.r)&(x.r>0); ab=sh(ab14,m); x.long=(x.b>=ab)&(x.b>.5*x.r); x.ar=sh(ar14,m); return x
+    R={}
+    x=bar(1,0); F,U=fall[1],rise[1]
+    if not mirrored:
+        R["doji"]=x.doji
+        R["long-doji"]=x.doji&(x.r>=1.5*x.ar)&(np.minimum(x.uw,x.lw)>=.3*x.r)
+        R["dragonfly"]=x.doji&(x.uw<=.1*x.r)&F
+        R["gravestone"]=x.doji&(x.lw<=.1*x.r)&U
+        R["spinning"]=~x.doji&(x.uw>x.b)&(x.lw>x.b)&(x.r>0)
+        ham=~x.doji&(x.lw>=2*x.b)&(x.uw<=.1*x.r)&(x.r>0); inv=~x.doji&(x.uw>=2*x.b)&(x.lw<=.1*x.r)&(x.r>0)
+        R["hammer"]=ham&F; R["hanging"]=ham&U; R["inv-hammer"]=inv&F; R["shooting"]=inv&U
+        R["high-wave"]=~x.doji&(np.minimum(x.uw,x.lw)>=4*x.b)&(x.r>=x.ar)
+        a,b=bar(2,0),bar(2,1); R["inside"]=(b.h<a.h)&(b.l>a.l)
+    R["maru-up"]=(x.b>=.95*x.r)&x.up&x.long
+    R["belt-up"]=F&x.up&x.long&(x.lw<=.02*x.r)&(x.b>.6*x.r)&(x.b<.95*x.r)
+    a,b=bar(2,0),bar(2,1); F,U=fall[2],rise[2]; tol=.05*a.ar; eq=lambda p,q:np.abs(p-q)<=tol
+    R["engulf-up"]=F&a.dn&~a.doji&b.up&(b.hi>=a.hi)&(b.lo<=a.lo)&(b.b>a.b)
+    pn=F&a.dn&a.long&b.up&(b.o<a.l)
+    R["piercing"]=pn&(b.c>a.mid)&(b.c<a.o)
+    ins=(b.hi<a.hi)&(b.lo>a.lo)
+    R["harami-up"]=F&a.dn&a.long&b.up&~b.doji&ins&(b.b<.5*a.b)
+    R["cross-up"]=F&a.dn&a.long&b.doji&ins
+    R["tweezer-bot"]=F&a.dn&b.up&~a.doji&~b.doji&eq(a.l,b.l)
+    R["kick-up"]=F&a.dn&b.up&a.long&b.long&(b.l>a.h)
+    R["counter-up"]=pn&b.long&eq(b.c,a.c)
+    R["match-low"]=F&a.dn&b.dn&~a.doji&~b.doji&eq(a.c,b.c)
+    R["pigeon"]=F&a.dn&a.long&b.dn&~b.doji&ins
+    if not mirrored:
+        on=pn&eq(b.c,a.l)&(b.c<=a.c); R["on-neck"]=on
+        R["in-neck"]=pn&(b.c>a.c)&(b.c<=a.c+.1*a.b); R["thrusting"]=pn&(b.c>a.c+.1*a.b)&(b.c<=a.mid)
+    R["sep-up"]=U&a.dn&b.up&~a.doji&~b.doji&eq(a.o,b.o)
+    a,b,d=bar(3,0),bar(3,1),bar(3,2); F,U=fall[3],rise[3]; tol=.05*a.ar
+    st=F&a.dn&a.long&(b.hi<a.lo)&d.up&(d.c>a.mid)
+    R["morning"]=st&~b.doji&(b.b<.3*a.b); R["morning-doji"]=st&b.doji
+    R["soldiers"]=F&a.up&b.up&d.up&(a.uw<.2*a.b)&(b.uw<.2*b.b)&(d.uw<.2*d.b)&(b.c>a.c)&(d.c>b.c)&(b.o>a.o)&(b.o<=a.c)&(d.o>b.o)&(d.o<=b.c)&(a.b>.5*a.r)&(b.b>.5*b.r)&(d.b>.5*d.r)
+    R["inside-up"]=F&a.dn&a.long&b.up&~b.doji&(b.hi<a.hi)&(b.lo>a.lo)&(b.b<.5*a.b)&d.up&(d.c>a.o)
+    R["outside-up"]=F&a.dn&~a.doji&b.up&(b.hi>=a.hi)&(b.lo<=a.lo)&(b.b>a.b)&(d.c>b.c)
+    R["baby-up"]=F&a.dn&b.doji&(b.h<a.l)&d.up&(d.l>b.h)
+    R["tri-up"]=F&a.doji&b.doji&d.doji&(b.hi<np.minimum(a.lo,d.lo))
+    R["tasuki-up"]=U&a.up&b.up&~a.doji&~b.doji&(b.l>a.h)&d.dn&(d.o>b.o)&(d.o<b.c)&(d.c>a.h)&(d.c<b.l)
+    if not mirrored:
+        R["sandwich"]=F&a.dn&b.up&d.dn&~a.doji&~b.doji&~d.doji&(np.abs(a.c-d.c)<=tol)&(b.l>a.c)
+        R["two-crows"]=U&a.up&a.long&b.dn&(b.l>a.h)&d.dn&(d.o>b.o)&(d.c<b.c)&(d.c>a.c)
+        three=U&a.up&b.up&d.up&(b.c>a.c)&(d.c>b.c)
+        R["advance"]=three&a.long&(a.b>b.b)&(b.b>d.b)&(a.uw<b.uw)&(b.uw<d.uw)&(b.o>a.o)&(b.o<=a.c)&(d.o>b.o)&(d.o<=b.c)
+        R["stalled"]=three&a.long&b.long&(d.b<.25*b.b)&(d.o>=b.c-.1*b.b)
+        R["three-river"]=F&a.dn&a.long&b.dn&(b.hi<a.hi)&(b.lo>a.lo)&(b.l<a.l)&(b.lw>1.8*b.b)&d.up&(d.c<b.c)&(d.b<.5*a.b)
+    a,b,d,e=(bar(4,i) for i in range(4)); F,U=fall[4],rise[4]
+    R["strike-up"]=U&a.up&b.up&d.up&(b.c>a.c)&(d.c>b.c)&e.dn&(e.o>=d.c)&(e.c<a.o)
+    if not mirrored: R["concealing"]=F&a.dn&b.dn&d.dn&e.dn&(a.b>=.95*a.r)&(b.b>=.95*b.r)&(d.o<b.c)&(d.h>b.c)&(e.o>d.h)&(e.c<d.l)
+    a,b,d,e,g=(bar(5,i) for i in range(5)); F,U=fall[5],rise[5]
+    inr=lambda z:z.dn&(z.h<a.h)&(z.l>a.l)
+    R["rise-3"]=U&a.up&a.long&inr(b)&inr(d)&inr(e)&g.up&(g.c>a.c)
+    R["break-up"]=F&a.dn&a.long&b.dn&(b.h<a.l)&(d.c<b.c)&(e.c<d.c)&g.up&(g.c>b.o)&(g.c<a.c)
+    R["mat-up"]=U&a.up&a.long&(b.lo>a.hi)&(b.b<a.b)&(d.b<a.b)&(e.b<a.b)&(b.l>a.l)&(d.l>a.l)&(e.l>a.l)&(d.c<b.c)&(e.c<d.c)&g.up&(g.c>np.maximum(np.maximum(a.h,b.h),np.maximum(d.h,e.h)))
+    if not mirrored: R["ladder"]=F&a.dn&b.dn&d.dn&e.dn&(b.o<a.o)&(d.o<b.o)&(e.o<d.o)&(b.c<a.c)&(d.c<b.c)&(e.c<d.c)&(e.uw>.5*e.b)&g.up&(g.o>e.o)
+    return R
+def trend(c,n10=10,k5=5):
+    ma=rollmean(c,n10,min(n10,len(c))); f=(c<ma)&(c<sh(c,k5)); u=(c>ma)&(c>sh(c,k5)); return f,u
+def detect(o,h,l,c,fr=None,minp=14):
+    f,u=trend(c) if fr is None else fr
+    S=lambda x,m: np.concatenate([np.zeros(m,bool),x[:-m]])
+    fall={m:S(f,m) for m in range(1,6)}; rise={m:S(u,m) for m in range(1,6)}
+    R=core(o,h,l,c,fall,rise,minp,False)
+    M=core(-o,-l,-h,-c,rise,fall,minp,True)
+    for k,v in MIR.items(): R[v]=M[k]
+    return R
+
+
+##########################################################################################
+# 3. Check that each rule finds its own drawing (valid.py)
+##########################################################################################
+import numpy as np, gen_candle_patterns as G, det
+bad=[]
+for k in G.ORDER:
+    s=G.P[k]; a=np.array(s.lead+s.bars,float); n=len(s.lead); down=s.lead[0][0]>s.lead[-1][3]
+    f=np.zeros(len(a),bool); u=f.copy(); (f if down else u)[n-1]=True
+    R=det.detect(*a.T,fr=(f,u),minp=1); hits=[x for x in R if R[x][-1]]
+    if k not in hits: bad.append(k)
+    if len(hits)>1: print(k,hits)
+print("NOT FOUND:",bad, "coded",len(R), set(G.ORDER)^set(R))
+
+
+##########################################################################################
+# 4. First data file: read, filter, detect (run.py)
+##########################################################################################
+import numpy as np, zipfile, io, sys, os, time, json, datetime as dt
+from multiprocessing import Pool
+import det
+K=list(det.N); 
+W=int(os.environ.get("WK","4"))
+def load(raw):
+    L=raw.split(b"\n")[1:]; 
+    a=np.array([x.split(b",")[1:6] for x in L if x.count(b",")>=5],dtype=np.float64); d=np.array([x[:10] for x in L if x.count(b",")>=5]).astype("U10").astype("datetime64[D]").astype(np.int32); return d,a
+def one(args):
+    name,raw=args; tk=os.path.basename(name)[:-7]
+    if "-" in tk or "_" in tk: return None
+    if len(raw)<8000: return None
+    d,a=load(raw); 
+    if len(d)<90: return None
+    o,h,l,c,v=a.T
+    ok=(o>0)&(l>0)&(h>=np.maximum(o,c)-1e-9)&(l<=np.minimum(o,c)+1e-9)&(v>0)
+    n=len(c)
+    dv=c*v; from numpy.lib.stride_tricks import sliding_window_view as sw
+    md=np.full(n,np.nan); md[60:]=np.median(sw(dv,60),axis=1)[:-1]
+    gap=np.zeros(n); gap[1:]=np.diff(d); 
+    badb=(~ok)|(gap>10); cb=np.cumsum(badb)
+    # window: 25 bars back .. 6 bars forward all fine
+    lo=np.maximum(np.arange(n)-25,0); hi=np.minimum(np.arange(n)+6,n-1); clean=(cb[hi]-cb[lo])==0
+    rng=det.rollmean(h-l,14,14); inc=10.0**(np.floor(np.log10(c))-4)
+    el=clean&(md>=1e6)&(np.arange(n)>=61)&(np.arange(n)+5<n)&(rng>=20*inc)
+    if not el.any(): return None
+    R=det.detect(o,h,l,c)
+    f,u=det.trend(c); st=np.where(f,0,np.where(u,1,2)).astype(np.int8)
+    ST=np.stack([np.concatenate([np.full(m,2,np.int8),st[:-m]]) for m in range(1,7)],1)
+    en=np.append(o[1:],np.nan)
+    ret=np.stack([ (np.append(c[k:],np.full(k,np.nan))/en-1) for k in (1,5,10)],1).astype(np.float32)
+    # 10-day needs its own validity
+    g10=np.zeros(n,bool); hi10=np.minimum(np.arange(n)+10,n-1); g10=((cb[hi10]-cb[lo])==0)&(np.arange(n)+10<n); ret[~g10,2]=np.nan
+    # rolled-up candle for m=1..5: close position, size/ATR, net/ATR
+    ar=det.rollmean(h-l,14,14); RO=[]
+    from functools import reduce
+    for m in range(1,6):
+        H=reduce(np.maximum,[det.sh(h,k) for k in range(m)]); L=reduce(np.minimum,[det.sh(l,k) for k in range(m)]); O=det.sh(o,m-1); A=det.sh(ar,m)
+        RO+=[(c-L)/np.where(H>L,H-L,np.nan),(H-L)/A,(c-O)/A]
+    RO=np.stack(RO,1).astype(np.float32)
+    ph=np.stack([det.sh(h,1),det.sh(l,1)],1)
+    vr=(v/det.sh(v,1)).astype(np.float32)
+    # confirmation closes: next close beyond pattern extreme, for m
+    CF=[]
+    for m in range(1,6):
+        H=reduce(np.maximum,[det.sh(h,k) for k in range(m)]); L=reduce(np.minimum,[det.sh(l,k) for k in range(m)])
+        nc=np.append(c[1:],np.nan); CF+=[nc>H,nc<L]
+    CF=np.stack(CF,1)
+    e2=np.append(o[2:],[np.nan]*2); c6=np.append(c[6:],[np.nan]*6); rc=(c6/e2-1).astype(np.float32)
+    F=np.packbits(np.stack([R[k] for k in K],1),axis=1)
+    ix=np.where(el)[0]
+    return tk,d[ix],ST[ix],ret[ix],RO[ix],vr[ix],CF[ix],rc[ix],F[ix]
+def gen(z,names):
+    for x in names:
+        b=z.read(x)
+        yield x,b
+if __name__=="__main__":
+    t=time.time(); z=zipfile.ZipFile("data/stocks.zip"); names=sorted(x for x in z.namelist() if x.startswith("Data/Stocks/") and x.endswith(".txt"))
+    part,parts=int(sys.argv[1]),int(sys.argv[2]); names=names[part::parts]
+    out=[]; 
+    with Pool(W) as p:
+        for r in p.imap_unordered(one,gen(z,names),chunksize=4):
+            if r: out.append(r)
+    out.sort(key=lambda r:r[0])
+    tk=[r[0] for r in out]; sid=np.concatenate([np.full(len(r[1]),i,np.int16) for i,r in enumerate(out)])
+    np.savez(f"out/p{part}.npz",sid=sid,tk=np.array(tk),d=np.concatenate([r[1] for r in out]),st=np.concatenate([r[2] for r in out]),ret=np.concatenate([r[3] for r in out]),ro=np.concatenate([r[4] for r in out]),vr=np.concatenate([r[5] for r in out]),cf=np.concatenate([r[6] for r in out]),rc=np.concatenate([r[7] for r in out]),F=np.concatenate([r[8] for r in out]))
+    print(part,len(tk),len(sid),round(time.time()-t))
+
+
+##########################################################################################
+# 5. Join the eight pieces from run.py (merge.py)
+##########################################################################################
+import numpy as np
+P=[np.load(f"out/p{i}.npz") for i in range(8)]; at=np.cumsum([0]+[len(p["tk"]) for p in P])
+sid=np.concatenate([(a+p["sid"]).astype(np.int16) for a,p in zip(at,P)]); d=np.concatenate([p["d"] for p in P]); o=np.lexsort((sid,d))
+np.save("out/tk.npy",np.concatenate([p["tk"] for p in P])); np.save("out/sid.npy",sid[o]); np.save("out/d.npy",d[o])
+for k in ("st","ret","ro","vr","cf","rc","F"): np.save(f"out/{k}.npy",np.concatenate([p[k] for p in P])[o])
+print(len(d),"stock-days",at[-1],"stocks")
+
+
+##########################################################################################
+# 6. Scoring against the ordinary day (ana.py)
+##########################################################################################
+import numpy as np, json, math
+import det, gen_candle_patterns as G
+from statistics import NormalDist
+K=list(det.N); L=lambda k:np.load(f"out/{k}.npy")
+d=L("d"); st=L("st"); ret=L("ret"); F=L("F"); n=len(d)
+ud,di=np.unique(d,return_inverse=True); D=len(ud)
+mon=(ud.astype("datetime64[D]").astype("datetime64[M]").astype(int)); mi=mon[di]; mi-=mi.min(); M=mi.max()+1
+SGN={G.BU:1,G.BE:-1,G.UN:0}
+def flag(k): i=K.index(k); return (F[:,i>>3]>>(7-(i&7)))&1==1
+H=[1,5,10]
+hit=[]; rc=[]; val=[]
+for j in range(3):
+    r=ret[:,j]; val.append(np.isfinite(r)); hit.append(np.where(r>0,1.,np.where(r<0,0.,.5)).astype(np.float32)); rc.append(np.clip(np.nan_to_num(r),-.5,.5))
+def ctrl(m,j,x):  # mean by date x trend state before an m-bar stretch
+    cell=di*3+st[:,m-1]; v=val[j]; w=np.bincount(cell[v],minlength=3*D); s=np.bincount(cell[v],weights=x[v],minlength=3*D)
+    a=np.where(w>=20,s/np.maximum(w,1),np.nan); return a[cell]
+def clus(y,g):
+    """mean and month-clustered s.e."""
+    mu=y.mean(); s=np.bincount(g,weights=y-mu,minlength=M); G_=len(np.unique(g)); return mu,math.sqrt((s**2).sum()*G_/(G_-1))/len(y),G_
+p2=lambda z:2*(1-NormalDist().cdf(abs(z)))
+C={}
+for m in range(1,6):
+    for j in range(3): C[m,j]=(ctrl(m,j,hit[j]).astype(np.float32),ctrl(m,j,rc[j]).astype(np.float32))
+absm={}
+for m in (1,2): absm[m]=ctrl(m,1,np.abs(rc[1])).astype(np.float32)
+res={}
+half=None
+allv=np.isfinite(C[1,1][0])&val[1]
+print("rows",n,"stocks",len(L("tk")),"usable",allv.sum(), "ordinary 5d up",hit[1][val[1]].mean(), "mean",rc[1][val[1]].mean())
+for k in K:
+    m=det.N[k]; s=SGN[G.P[k].tag]; f=flag(k); R={"m":m,"dir":s,"n_all":int(f.sum())}
+    for j in range(3):
+        x=np.where(f&val[j]&np.isfinite(C[m,j][0]))[0]
+        if len(x)<30: continue
+        ss=s or 1; h=hit[j][x]; cu=C[m,j][0][x]; hh=h if ss>0 else 1-h; cc=cu if ss>0 else 1-cu
+        e,se,g=clus((hh-cc).astype(float),mi[x]); rr=ss*(rc[j][x]-C[m,j][1][x]); q,sq,_=clus(rr.astype(float),mi[x])
+        R[H[j]]=dict(n=len(x),hit=float(hh.mean()),ord=float(cc.mean()),edge=e,se=se,z=e/se,p=p2(e/se),ret=q,rse=sq,rz=q/sq,raw=float((ss*rc[j][x]).mean()))
+        if j==1:
+            o=np.argsort(d[x],kind="stable"); a,b=o[:len(o)//2],o[len(o)//2:]; y=(hh-cc)
+            R["h1"],R["h2"]=float(y[a].mean()),float(y[b].mean()); R["split"]=str(np.datetime64(int(d[x[o[len(o)//2]]]),"D"))
+            R["days"]=int(len(np.unique(di[x]))); R["stk"]=None
+            if s==0:
+                z=np.abs(rc[1][x])-absm[m][x]; a_,b_,_=clus(z.astype(float),mi[x]); R["size"]=dict(move=float(np.abs(rc[1][x]).mean()),ord=float(absm[m][x].mean()),diff=a_,z=a_/b_,p=p2(a_/b_))
+    res[k]=R
+D_=[k for k in K if res[k]["dir"] and 5 in res[k] and res[k][5]["n"]>=300]
+o=sorted(D_,key=lambda k:res[k][5]["p"]); run=0
+for i,k in enumerate(o): run=max(run,min(1,res[k][5]["p"]*(len(o)-i))); res[k]["holm"]=run
+for k in K:
+    R=res[k]
+    if R["dir"]==0: R["v"]="UNDECIDED"; continue
+    if k not in D_: R["v"]="TOO RARE"; continue
+    e=R[5]["edge"]; R["v"]="BETTER" if R["holm"]<.05 and e>0 and min(R["h1"],R["h2"])>0 else "WORSE" if R["holm"]<.05 and e<0 and max(R["h1"],R["h2"])<0 else "NO DIFFERENT"
+json.dump(res,open("res.json","w"),default=float)
+print(f"{'key':14}{'n':>8} hit   ord   edge   se   holm  h1    h2   ret%  rz | 1d   10d")
+for k in sorted(K,key=lambda k:-(res[k].get(5,{}).get("edge",-9))):
+    R=res[k]; 
+    if 5 not in R: print(k,R["n_all"],R["v"]); continue
+    q=R[5]; print(f"{k:14}{q['n']:8} {q['hit']*100:5.1f} {q['ord']*100:5.1f} {q['edge']*100:+5.2f} {q['se']*100:4.2f} {R.get('holm',9):5.3f} {R['h1']*100:+5.2f} {R['h2']*100:+5.2f} {q['ret']*100:+5.2f} {q['rz']:+5.1f} | {R[1]['edge']*100:+5.2f} {R[10]['edge']*100 if 10 in R else 0:+5.2f} {'+' if R['dir']>0 else '-' if R['dir']<0 else '0'} {R['v']} {R.get('size',{}).get('diff',0)*100:+.2f} {R.get('size',{}).get('z',0):+.1f}")
+
+# Added 26 Dec 2026, after both runs: the same Holm correction on the average 5-day return
+def holm_ret(res):
+    D_=[k for k in res if res[k]["dir"] and 5 in res[k] and res[k][5]["n"]>=300]; o=sorted(D_,key=lambda k:p2(res[k][5]["rz"])); run=0; h={}
+    for i,k in enumerate(o): run=max(run,min(1,p2(res[k][5]["rz"])*(len(o)-i))); h[k]=run
+    return h
+h=holm_ret(res); print("average return, patterns past 5% after correction:",[k for k in h if h[k]<.05],"of",len(h))
+
+
+##########################################################################################
+# 7. The four side questions (side.py)
+##########################################################################################
+import re
+src=open("ana.py").read().split("res={}")[0]; exec(src)
+res=json.load(open("res.json")); out={}
+def holm(P):
+    o=sorted(P,key=P.get); r=0; q={}
+    for i,k in enumerate(o): r=max(r,min(1,P[k]*(len(o)-i))); q[k]=r
+    return q
+base=np.isfinite(C[1,1][0])&val[1]
+# 0. planted edge: random days after a fall, 2 points better. Must be caught
+rng=np.random.default_rng(1); m=1
+for N_ in (3000,20000,100000):
+  for pts in (0,.02,.05):
+    x=rng.choice(np.where(base&(st[:,0]==0))[0],N_,False); h=hit[1][x].astype(float).copy(); u=rng.random(N_)<pts/.47; h=np.where(u&(h==0),1,h)
+    e,se,_=clus(h-C[1,1][0][x],mi[x]); print("planted",N_,pts,round(e*100,2),"z",round(e/se,1))
+# trend by itself
+for s,nm in enumerate(["after a fall","after a rise","neither"]):
+    v=base&(st[:,0]==s); y=hit[1][v].astype(float); mu,se,_=clus(y,mi[v]); print(nm,v.sum(),"5d up",round(mu*100,2),"ret%",round(rc[1][v].mean()*100,3)); out["t%d"%s]=mu
+# 2. third of the close, 1..3 bar roll-ups, by trend
+ro=np.load("out/ro.npy",mmap_mode="r"); Y={m:hit[1]-C[m,1][0] for m in (1,2,3)}; Z={m:rc[1]-C[m,1][1] for m in (1,2,3)}
+out["third"]={}
+for m in (1,2,3):
+    p=np.asarray(ro[:,3*(m-1)])
+    for s,nm in ((None,"all"),(0,"fall"),(1,"rise")):
+        for q,(a,b) in {"bottom":(-1,1/3),"middle":(1/3,2/3),"top":(2/3,2)}.items():
+            v=val[1]&np.isfinite(Y[m])&(p>a)&(p<=b) if q!="top" else val[1]&np.isfinite(Y[m])&(p>=a)
+            if s is not None: v&=st[:,m-1]==s
+            mu,se,_=clus(Y[m][v].astype(float),mi[v]); r_,s_,_=clus(Z[m][v].astype(float),mi[v]); out["third"][f"{m}-{nm}-{q}"]=(int(v.sum()),mu,se,float(hit[1][v].mean()),r_,r_/s_)
+            print("third",m,nm,q,v.sum(),"up",round(hit[1][v].mean()*100,1),"edge",round(mu*100,2),"z",round(mu/se,1),"ret",round(r_*100,3),round(r_/s_,1))
+# 1. name vs sum
+P={}; S={}
+for m in range(1,6):
+    y=(hit[1]-C[m,1][0]).astype(np.float64); v=val[1]&np.isfinite(y)
+    p,sz,net=(np.asarray(ro[:,3*(m-1)+i]) for i in range(3)); v&=np.isfinite(p)&np.isfinite(sz)&np.isfinite(net)
+    ip=np.clip((p*5).astype(np.int64),0,4); qs=np.quantile(sz[v][::7],[.2,.4,.6,.8]); qn=np.quantile(net[v][::7],[.2,.4,.6,.8])
+    b=((st[:,m-1].astype(np.int64)*5+ip)*5+np.searchsorted(qs,sz))*5+np.searchsorted(qn,net)
+    s=np.bincount(b[v],weights=y[v],minlength=375); w=np.bincount(b[v],minlength=375); mu=s/np.maximum(w,1)
+    for k in K:
+        if det.N[k]!=m or not res[k]["dir"]: continue
+        x=np.where(flag(k)&v)[0]
+        if len(x)<300: continue
+        e,se,_=clus(res[k]["dir"]*(y[x]-mu[b[x]]),mi[x]); P[k]=p2(e/se); S[k]=(len(x),e,e/se)
+q=holm(P); print("name beyond sum: tested",len(P),"survive",[(k,round(S[k][1]*100,2)) for k in q if q[k]<.05]); out["beyond"]={k:(S[k][0],S[k][1],q[k]) for k in S}
+# 3. confirmation
+cf=np.load("out/cf.npy",mmap_mode="r"); r6=np.load("out/rc.npy"); vv=np.isfinite(r6); h6=np.where(r6>0,1.,np.where(r6<0,0.,.5)).astype(np.float32); c6=np.clip(np.nan_to_num(r6),-.5,.5)
+P={}; S={}
+for m in range(1,6):
+    for sg,col in ((1,0),(-1,1)):
+        f=np.asarray(cf[:,2*(m-1)+col]); cell=di*3+st[:,m-1]; g=vv&f; w=np.bincount(cell[g],minlength=3*D); 
+        mh=np.where(w>=20,np.bincount(cell[g],weights=h6[g],minlength=3*D)/np.maximum(w,1),np.nan)[cell]; mr=np.where(w>=20,np.bincount(cell[g],weights=c6[g],minlength=3*D)/np.maximum(w,1),np.nan)[cell]
+        if m==1:
+            # all confirmed days vs all days, same state
+            pass
+        for k in K:
+            if det.N[k]!=m or res[k]["dir"]!=sg: continue
+            x=np.where(flag(k)&g&np.isfinite(mh))[0]
+            if len(x)<300: continue
+            e,se,_=clus(sg*(h6[x]-mh[x]).astype(float),mi[x]); hh=h6[x].mean(); P[k]=p2(e/se); S[k]=(len(x),float(hh if sg>0 else 1-hh),e,e/se,float((sg*(c6[x]-mr[x])).mean()))
+q=holm(P); print("confirmed: tested",len(P),"survive",[(k,S[k][0],round(S[k][2]*100,2)) for k in q if q[k]<.05]); print({k:(S[k][0],round(S[k][1]*100,1),round(S[k][2]*100,2),round(S[k][3],1)) for k in ("hammer","engulf-up","engulf-dn","shooting","inv-hammer","morning","harami-up") if k in S}); out["conf"]={k:(*S[k],q[k]) for k in S}
+# 4. volume
+vr=np.load("out/vr.npy"); P={}; S={}
+for k in K:
+    if not res[k]["dir"]: continue
+    m=det.N[k]; y=res[k]["dir"]*(hit[1]-C[m,1][0]); g=flag(k)&val[1]&np.isfinite(y); a=np.where(g&(vr>=1.5))[0]; b=np.where(g&(vr<=.75))[0]
+    if min(len(a),len(b))<300: continue
+    e1,s1,_=clus(y[a].astype(float),mi[a]); e2,s2,_=clus(y[b].astype(float),mi[b]); P[k+"|hi"]=p2(e1/s1); P[k+"|lo"]=p2(e2/s2); S[k]=(len(a),e1,e1/s1,len(b),e2,e2/s2)
+q=holm(P); print("volume tests",len(P),"survive",[(k,round((S[k[:-3]][1] if k.endswith('hi') else S[k[:-3]][4])*100,2)) for k in q if q[k]<.05]); out["vol"]=S
+ps=[S[k] for k in S]; print("pooled hi",np.average([s[1] for s in ps],weights=[s[0] for s in ps])*100,"lo",np.average([s[4] for s in ps],weights=[s[3] for s in ps])*100)
+json.dump(out,open("side.json","w"),default=float)
+
+
+##########################################################################################
+# 8. Second data file (run2.py)
+##########################################################################################
+import pandas as pd, numpy as np, zipfile, os
+import run
+z=zipfile.ZipFile("data/sp.zip"); df=pd.read_csv(z.open("sp500_stocks.csv"),parse_dates=["date"]); df=df.dropna().drop_duplicates(["symbol","date"]).sort_values(["symbol","date"])
+print(len(df),df.symbol.nunique(),df.date.min(),df.date.max())
+G={}
+for s,g in df.groupby("symbol"): G[s]=(g.date.values.astype("datetime64[D]").astype(np.int32),g[["open","high","low","close","volume"]].values.astype(float))
+j=[(s,str(np.datetime64(int(d[i]),"D")),round(a[i,3]/a[i-1,3],2)) for s,(d,a) in G.items() for i in np.where((a[1:,3]/a[:-1,3]>1.9)|(a[1:,3]/a[:-1,3]<.55))[0]+1]; print("jumps",len(j),j[-25:])
+def fix(d,a):
+    b=np.zeros(len(d),bool); r=a[1:,3]/a[:-1,3]; b[1:]=(r>1.9)|(r<.55); a=a.copy(); a[b,4]=0  # zero volume marks a break
+    # float noise: 1e-6 relative rounding so equal prices stay equal
+    a[:,:4]=np.round(a[:,:4],4); return d,a
+cur={}
+run.load=lambda raw: fix(*G[raw.decode().strip()])
+out=[]
+cut=np.datetime64("2017-11-13","D").astype(int)
+for s in sorted(G):
+    raw=s.encode()+b" "*9000
+    r=run.one(("Data/Stocks/"+s.replace("-",".").replace(".","")+".us.txt",raw))
+    if r:
+        k=r[1]>=cut
+        if k.any(): out.append((s,)+tuple(x[k] for x in r[1:]))
+os.makedirs("out2",exist_ok=True); sid=np.concatenate([np.full(len(r[1]),i,np.int16) for i,r in enumerate(out)]); d=np.concatenate([r[1] for r in out]); o=np.lexsort((sid,d))
+np.save("out2/tk.npy",np.array([r[0] for r in out])); np.save("out2/sid.npy",sid[o]); np.save("out2/d.npy",d[o])
+for i,k in enumerate(["st","ret","ro","vr","cf","rc","F"]): np.save(f"out2/{k}.npy",np.concatenate([r[2+i] for r in out])[o])
+print(len(d),len(out))
+
+
+##########################################################################################
+# 9. Outside check with TA-Lib's definitions (tal.py)
+##########################################################################################
+# outside check: TA-Lib's own 61 definitions, scored the same way, with a separately written scorer (pandas)
+import numpy as np, pandas as pd, zipfile, sys, talib, os
+sys.path.insert(0,".")
+fn=[f for f in talib.get_functions() if f.startswith("CDL")]
+from multiprocessing import Pool
+from collections import defaultdict
+def one(a):
+    name,raw=a; tk=os.path.basename(name)[:-7]
+    if "-" in tk or "_" in tk or len(raw)<8000: return None
+    import io
+    df=pd.read_csv(io.BytesIO(raw),usecols=[0,1,2,3,4,5],parse_dates=[0]); df.columns=list("dohlcv")
+    if len(df)<90: return None
+    dv=(df.c*df.v).rolling(60).median().shift(1); good=(df.v>0)&(df.h>=df[["o","c"]].max(axis=1)-1e-9)&(df.l<=df[["o","c"]].min(axis=1)+1e-9)&(df.d.diff().dt.days.fillna(0)<=10)
+    cl=good.rolling(32,min_periods=1).min().shift(-6)==1
+    ma=df.c.rolling(10).mean(); tr=np.where((df.c<ma)&(df.c<df.c.shift(5)),0,np.where((df.c>ma)&(df.c>df.c.shift(5)),1,2))
+    r=df.c.shift(-5)/df.o.shift(-1)-1; el=(dv>=1e6)&cl&r.notna()&(np.arange(len(df))>=61)
+    if not el.any(): return None
+    o=[df[x].values.astype(float) for x in "ohlc"]; sg=np.stack([np.sign(getattr(talib,f)(*o)) for f in fn],1).astype(np.int8)
+    t=pd.Series(tr).shift(1).fillna(2).astype(np.int8)
+    e=el.values; return df.d.values[e].astype("datetime64[D]").astype(np.int32),t.values[e],(np.sign(r.values[e])*.5+.5).astype(np.float32),sg[e]
+if __name__=="__main__":
+    z=zipfile.ZipFile("data/stocks.zip"); nm=sorted(x for x in z.namelist() if x.startswith("Data/Stocks/") and x.endswith(".txt"))
+    A=[]
+    with Pool(4) as p:
+        for r in p.imap_unordered(one,((x,z.read(x)) for x in nm),chunksize=4):
+            if r: A.append(r)
+    d=np.concatenate([a[0] for a in A]); t=np.concatenate([a[1] for a in A]); h=np.concatenate([a[2] for a in A])
+    b=pd.DataFrame({"d":d,"t":t,"h":h}); g=b.groupby(["d","t"]).h; mean=g.transform("mean").values; cnt=g.transform("size").values; ok=cnt>=20
+    ym=pd.to_datetime(b.d,unit="D").dt.to_period("M").astype(str).values
+    print(len(b)); R=[]
+    for i,f in enumerate(fn):
+        s=np.concatenate([a[3][:,i] for a in A])
+        for side in (1,-1):
+            x=np.where((s==side)&ok)[0]
+            if len(x)<300: continue
+            y=side*(h[x]-mean[x]); m=y.mean(); q=pd.Series(y-m).groupby(ym[x]).sum(); se=np.sqrt((q**2).sum()*len(q)/(len(q)-1))/len(x); R.append((f,side,len(x),(h[x] if side>0 else 1-h[x]).mean()*100,m*100,m/se))
+    T=pd.DataFrame(R,columns="f side n hit edge z".split()); T["p"]=T.z.abs().map(lambda v:2*(1-__import__("statistics").NormalDist().cdf(v))); T=T.sort_values("p"); k=len(T); T["holm"]=np.maximum.accumulate(np.minimum(1,T.p.values*(k-np.arange(k))))
+    print(k,"tests"); print(T[T.holm<.05].round(3).to_string()); print(T.sort_values("edge",ascending=False).head(6).round(2).to_string()); T.to_csv("talib_check.csv",index=False)
+    print(T[T.f.isin(["CDLHAMMER","CDLENGULFING","CDLSHOOTINGSTAR","CDLMORNINGSTAR"])].round(2).to_string())
+
+
+##########################################################################################
+# 10. A second count written separately (recount.py)
+##########################################################################################
+# second, separate count written from the page's words only: hammer, bullish engulfing, bearish engulfing, shooting star, morning star. Plain loops, no shared code.
+import zipfile,os,csv,io,datetime as D
+from collections import defaultdict
+from multiprocessing import Pool
+def med(x): x=sorted(x); return (x[29]+x[30])/2
+def job(a):
+    name,raw=a; tk=os.path.basename(name)[:-7]
+    if "-" in tk or "_" in tk or len(raw)<8000: return []
+    R=[r for r in csv.reader(io.StringIO(raw.decode()))][1:]; R=[r for r in R if len(r)>5]
+    n=len(R)
+    if n<90: return []
+    d=[D.date.fromisoformat(r[0]).toordinal() for r in R]; o,h,l,c,v=([float(r[i]) for r in R] for i in range(1,6)); out=[]
+    good=[o[i]>0 and v[i]>0 and h[i]>=max(o[i],c[i])-1e-9 and l[i]<=min(o[i],c[i])+1e-9 and (i==0 or d[i]-d[i-1]<=10) for i in range(n)]
+    dv=[c[i]*v[i] for i in range(n)]
+    def tr(j):
+        m=sum(c[j-9:j+1])/10
+        return 0 if c[j]<m-1e-12*m and c[j]<c[j-5] else 1 if c[j]>m+1e-12*m and c[j]>c[j-5] else 2
+    for t in range(61,n-5):
+        if not all(good[t-25:t+7]): continue
+        if med(dv[t-60:t])<1e6: continue
+        import math
+        if sum(h[i]-l[i] for i in range(t-13,t+1))/14<20*10**(math.floor(math.log10(c[t]))-4): continue
+        y=1. if c[t+5]>o[t+1] else .5 if c[t+5]==o[t+1] else 0.
+        s1,s2,s3=tr(t-1),tr(t-2),tr(t-3); b=abs(c[t]-o[t]); r=h[t]-l[t]; f=""
+        up=h[t]-max(o[t],c[t]); lo=min(o[t],c[t])-l[t]
+        if r>0 and b>.05*r:
+            if s1==0 and lo>=2*b and up<=.1*r: f+="H"
+            if s1==1 and up>=2*b and lo<=.1*r: f+="S"
+        p=t-1; bp=abs(c[p]-o[p]); big=max(o[t],c[t])>=max(o[p],c[p]) and min(o[t],c[t])<=min(o[p],c[p]) and b>bp and bp>.05*(h[p]-l[p])
+        if big and s2==0 and c[p]<o[p] and c[t]>o[t]: f+="E"
+        if big and s2==1 and c[p]>o[p] and c[t]<o[t]: f+="B"
+        q=t-2; bq=o[q]-c[q]; ab=sum(abs(c[i]-o[i]) for i in range(t-16,t-2))/14
+        if s3==0 and bq>0 and bq>=ab and bq>.5*(h[q]-l[q]) and max(o[p],c[p])<c[q] and bp<.3*bq and not(bp<=.05*(h[p]-l[p]) and h[p]>l[p]) and c[t]>o[t] and c[t]>(o[q]+c[q])/2: f+="M"
+        out.append((d[t],s1,s2,s3,y,f))
+    return out
+if __name__=="__main__":
+    z=zipfile.ZipFile("data/stocks.zip"); nm=[x for x in z.namelist() if x.startswith("Data/Stocks/") and x.endswith(".txt")]
+    S=[defaultdict(lambda:[0,0.]) for _ in range(3)]; E=defaultdict(list); n=0
+    with Pool(4) as p:
+        for L in p.imap_unordered(job,((x,z.read(x)) for x in nm),chunksize=4):
+            for d,a,b,e,y,f in L:
+                n+=1
+                for i,s in enumerate((a,b,e)): q=S[i][d,s]; q[0]+=1; q[1]+=y
+                for k in f: E[k].append((d,{"H":a,"S":a,"E":b,"B":b,"M":e}[k],y))
+    print(n)
+    for k,i,s,nme in (("H",0,1,"hammer"),("S",0,-1,"shooting"),("E",1,1,"engulf-up"),("B",1,-1,"engulf-dn"),("M",2,1,"morning")):
+        X=[(y,S[i][d,t]) for d,t,y in E[k]]; X=[(y,w[1]/w[0]) for y,w in X if w[0]>=20]; h=sum(y for y,_ in X)/len(X); g=sum(m for _,m in X)/len(X); 
+        if s<0: h,g=1-h,1-g
+        print(nme,len(X),round(h*100,2),round(g*100,2),round((h-g)*100,2))
+
+
+##########################################################################################
+# 11. Bitcoin (btc.py)
+##########################################################################################
+import pandas as pd,numpy as np,zipfile,det,json,gen_candle_patterns as G
+z=zipfile.ZipFile("data/btc.zip"); df=pd.read_csv(z.open(z.namelist()[0]),usecols=[0,1,2,3,4,5]); df.columns=list("tohlcv"); df=df[df.v>0]; df.index=pd.to_datetime(df.t,unit="s")
+SG={G.BU:1,G.BE:-1,G.UN:0}
+for tf in ("1D","4h"):
+    b=df.resample(tf).agg({"o":"first","h":"max","l":"min","c":"last","v":"sum"}).dropna(); b=b[b.index<"2026-12-25"]
+    o,h,l,c=(b[x].values for x in "ohlc"); R=det.detect(o,h,l,c); f,u=det.trend(c); st=np.where(f,0,np.where(u,1,2)); n=len(c)
+    r=np.append(c[5:],[np.nan]*5)/np.append(o[1:],np.nan)-1; y=np.where(r>0,1.,0.); y[np.isnan(r)]=np.nan; yr=b.index.year.values; ev=[];T=[]
+    for k in det.N:
+        s=SG[G.P[k].tag]; m=det.N[k]
+        if not s: continue
+        S=np.concatenate([np.full(m,2),st[:-m]]); mu=pd.Series(y).groupby([yr,S]).transform("mean").values
+        x=np.where(R[k]&~np.isnan(y)&(np.arange(n)>60))[0]
+        if len(x)==0: continue
+        e=s*(y[x]-mu[x]); ev+=list(zip(x,e)); T.append((k,len(x),(y[x] if s>0 else 1-y[x]).mean()*100,e.mean()*100,e.mean()/(e.std()/np.sqrt(len(x))) if len(x)>5 else 0))
+    E=np.array(ev); E=pd.DataFrame(E,columns=["x","e"]); mo=(E.x//(30 if tf=="1D" else 180)); g=(E.e-E.e.mean()).groupby(mo).sum(); print(tf,b.index[0],b.index[-1],n,"cases",len(E),"pooled edge",round(E.e.mean()*100,2),"se",round(np.sqrt((g**2).sum())/len(E)*100,2),"patterns>=100:",sum(t[1]>=100 for t in T)); 
+    print([ (t[0],t[1],round(t[2],1),round(t[3],1),round(t[4],1)) for t in sorted(T,key=lambda t:-abs(t[4])) if t[1]>=100][:12])
